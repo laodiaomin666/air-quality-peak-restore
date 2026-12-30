@@ -1,0 +1,6 @@
+# 运行环境（实测版本）
+numpy>=2.0
+pandas>=2.2
+scikit-learn>=1.5      # HistGradientBoostingRegressor(loss="quantile") / KNNImputer / IterativeImputer
+torch>=2.0             # BiLSTM（CPU 即可）
+matplotlib>=3.8        # 出图

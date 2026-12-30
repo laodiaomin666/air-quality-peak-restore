@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PM2.5 峰值保真研究 · 结果可视化</title>
+<style>
+  :root{
+    --ink:#1a202c; --ink2:#4a5568; --ink3:#718096;
+    --line:#e2e8f0; --bg:#f7fafc; --card:#ffffff;
+    --blue:#2b6cb0; --lblue:#90cdf4; --orange:#dd6b20;
+    --green:#2f855a; --purple:#805ad5; --gray:#a0aec0;
+    --navy:#1a365d;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:15px/1.7 "Microsoft YaHei","Segoe UI",system-ui,-apple-system,sans-serif}
+  header{background:linear-gradient(135deg,#1a365d,#2b6cb0);color:#fff;padding:28px 24px 24px}
+  header .wrap{max-width:1180px;margin:0 auto}
+  header h1{margin:0 0 6px;font-size:25px;letter-spacing:.5px}
+  header p{margin:0;opacity:.9;font-size:14px}
+  header .meta{margin-top:14px;font-size:13px;opacity:.82}
+  main{max-width:1180px;margin:0 auto;padding:22px 24px 60px}
+  section{background:var(--card);border:1px solid var(--line);border-radius:12px;
+          padding:20px 22px;margin:18px 0}
+  h2{font-size:18px;margin:0 0 4px;color:var(--navy);
+     border-left:4px solid var(--blue);padding-left:10px}
+  .sub{color:var(--ink3);font-size:13px;margin:0 0 16px;padding-left:14px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+  .card{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fbfdff}
+  .card .k{font-size:12px;color:var(--ink3)}
+  .card .v{font-size:22px;font-weight:700;color:var(--navy);line-height:1.3}
+  .card .n{font-size:12px;color:var(--ink2)}
+  .toolbar{display:flex;flex-wrap:wrap;gap:18px;margin:0 0 14px}
+  .grp{display:flex;align-items:center;gap:6px}
+  .grp>span{font-size:12px;color:var(--ink3);margin-right:2px}
+  button.tab{border:1px solid var(--line);background:#fff;color:var(--ink2);
+             padding:5px 12px;border-radius:999px;cursor:pointer;font-size:13px}
+  button.tab:hover{border-color:var(--blue)}
+  button.tab.on{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  @media (max-width:860px){.grid2{grid-template-columns:1fr}}
+  figure{margin:0}
+  figcaption{font-size:13px;color:var(--ink2);text-align:center;margin-top:6px}
+  svg{display:block;width:100%;height:auto;overflow:visible}
+  table{border-collapse:collapse;width:100%;font-size:13.5px;margin-top:6px}
+  th,td{border:1px solid var(--line);padding:6px 9px;text-align:right}
+  th:first-child,td:first-child{text-align:left}
+  thead th{background:#eef4f9;color:var(--navy);font-weight:600}
+  tbody tr:nth-child(even){background:#fbfdff}
+  td.best{font-weight:700;color:var(--green);background:#f0fff4}
+  .axis text{font-size:11px;fill:var(--ink3)}
+  .axis line,.axis path{stroke:var(--line)}
+  .gl{stroke:#edf2f7}
+  .lbl{font-size:11px;font-weight:700}
+  .note{font-size:12.5px;color:var(--ink2);background:#f7fafc;border-left:3px solid var(--lblue);
+        padding:8px 12px;border-radius:0 6px 6px 0;margin-top:14px}
+  .note b{color:var(--navy)}
+  .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12.5px;color:var(--ink2);
+          justify-content:center;margin-top:10px}
+  .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;
+            vertical-align:-1px}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:13.5px;margin-top:8px}
+  .kv b{color:var(--navy);white-space:nowrap}
+  footer{max-width:1180px;margin:0 auto;padding:0 24px 40px;color:var(--ink3);font-size:12.5px}
+  .tag{display:inline-block;font-size:11.5px;padding:1px 8px;border-radius:999px;
+       background:#ebf8ff;color:var(--blue);margin-left:6px;vertical-align:1px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <h1>环境污染峰值数据缺失的恢复：模型比较与损失优化</h1>
+    <p>以 APAL（Asymmetric Peak-Aware Loss）损失改进直方图梯度提升树 · 实验数据与结果可视化</p>
+    <div class="meta">奥体中心站（Aotizhongxin）· 连续成段缺口 · 峰值幅度误差 ·
+      数据：UCI Beijing Multi-Site Air Quality（ID 501）· 2026 年 11 月</div>
+  </div>
+</header>
+
+<main>
+
+<!-- ============ 1. 数据概况 ============ -->
+<section>
+  <h2>1 · 数据与切分</h2>
+  <p class="sub">逐小时 35,064 条记录，按时间划分；高值阈值 190 μg/m³ = 训练期第 90 百分位（研究阈值，非国家标准）</p>
+  <div class="cards" id="dataCards"></div>
+  <div class="note" style="margin-top:16px">
+    <b>缺失结构：</b>全期自然缺失 209 段，<b>其中 174 段为 1–2 小时（83%）</b>，≥15 小时仅 9 段，最长 1 段 343 小时。
+    真实缺失以短段为主；长时段停测虽然罕见，但后果最严重，这正是本文关注的情形。
+  </div>
+</section>
+
+<!-- ============ 2. 主结果 ============ -->
+<section>
+  <h2>2 · 主结果：同一批 1,200 个缺口上的四方法对比</h2>
+  <p class="sub">每档 5 种子 × 30 块 = 150 块；四种方法使用完全相同的缺口、特征与评分位置</p>
+
+  <div class="toolbar">
+    <div class="grp"><span>缺口机制</span>
+      <button class="tab on" data-mech="peak">峰值居中（压力测试）</button>
+      <button class="tab" data-mech="random">随机连续（主实验）</button>
+    </div>
+    <div class="grp"><span>指标</span>
+      <button class="tab on" data-metric="peak_max_abs">峰值幅度误差</button>
+      <button class="tab" data-metric="mae">逐小时 MAE</button>
+    </div>
+  </div>
+
+  <figure>
+    <div id="mainChart"></div>
+    <div class="legend" id="mainLegend"></div>
+    <figcaption id="mainCap"></figcaption>
+  </figure>
+
+  <div id="mainTableWrap" style="margin-top:18px"></div>
+</section>
+
+<!-- ============ 3. 配对区间 ============ -->
+<section>
+  <h2>3 · 配对检验：差距是真实的吗</h2>
+  <p class="sub">同一批缺口逐块求差，按块起始日期聚类做 2,000 次 bootstrap · 峰值居中缺口 · 负值表示前者误差更小</p>
+  <figure>
+    <div id="forest"></div>
+    <div class="legend">
+      <span><i style="background:#2f855a"></i>区间不含 0（统计显著）</span>
+      <span><i style="background:#cbd5e0"></i>区间含 0（无显著差异）</span>
+    </div>
+    <figcaption>点＝配对差均值，横线＝95% 置信区间</figcaption>
+  </figure>
+  <div class="note">
+    <b>读法：</b>APAL − HGB 只有 <b>24 h 档显著</b>（−5.48，区间不含 0）；
+    3/6/12 h 数值更低但区间跨 0，只能写“更低”，不能写“显著优于”。
+  </div>
+</section>
+
+<!-- ============ 4. 经典方法对照 ============ -->
+<section>
+  <h2>4 · 与经典插补方法对比</h2>
+  <p class="sub">同一批缺口；Mean / Median / kNNI / MICE 与本文两种树模型</p>
+
+  <div class="toolbar">
+    <div class="grp"><span>经典方法拟合数据</span>
+      <button class="tab on" data-fit="train">只用训练期（公平 · 对应部署）</button>
+      <button class="tab" data-fit="test">测试期同期拟合（有利基线）</button>
+    </div>
+  </div>
+
+  <figure>
+    <div id="classicChart"></div>
+    <div class="legend" id="classicLegend"></div>
+    <figcaption id="classicCap"></figcaption>
+  </figure>
+  <div id="classicTableWrap" style="margin-top:18px"></div>
+</section>
+
+<!-- ============ 5. 结论与边界 ============ -->
+<section>
+  <h2>5 · 结论与边界</h2>
+  <div class="kv">
+    <b>只改训练目标</b><span>平方损失 → APAL 加权绝对损失，峰值幅度误差下降 <b>4.5% / 9.3% / 11.4% / 14.6%</b>（3/6/12/24 h），随缺口变长单调增大</span>
+    <b>逐小时 MAE</b><span>同步改善，未出现“赢峰值、输整体”的代价</span>
+    <b>BiLSTM 换损失</b><span>对称 Huber → 非对称 Huber，峰值误差下降 <b>9%–14%</b>，四档配对区间均不含 0</span>
+    <b>统计证据</b><span>APAL 相对 HGB：仅 24 h 显著（−5.48，95% CI [−10.12, −1.01]）</span>
+    <b>12 h 过渡区</b><span>APAL 27.06 与非对称 BiLSTM 27.01 打平；该档四法极差仅 3.5 μg/m³</span>
+    <b>适用条件</b><span>APAL 作用于“因看不到邻域而系统性低估”的基线；基线已无偏时会过冲</span>
+    <b>局限</b><span>单站点单城市；未与 SAITS/BRITS 对比；未做独立污染事件显著性检验</span>
+  </div>
+  <div class="note" style="margin-top:16px">
+    <b>一句话：</b>峰值感知的损失必须配合“成段缺口 + 峰值指标”这一组合才有意义；
+    指标、协议、拟合方式、缺口长度共同决定结论。
+  </div>
+</section>
+
+</main>
+
+<footer>
+  数据来源：UCI Machine Learning Repository, Beijing Multi-Site Air Quality Data Set (ID 501)。
+  方法文献：Otálvaro &amp; Meneses Velosa, <i>Atmosphere</i> 17(9):871, 2026；Ke et al., NeurIPS 2017；
+  Hari et al., arXiv:2607.14871, 2026。经典插补基准：Hua et al., <i>PLOS ONE</i> 19(9):e0306303, 2024。
+</footer>
+
+<script>
+/* ================= 数据（全部来自最终结果文件，单一数据源） ================= */
+const GAPS = [3, 6, 12, 24];
+
+const METHODS = [
+  { key:'sym',   name:'BiLSTM 对称 Huber',  color:'#90cdf4' },
+  { key:'asym',  name:'BiLSTM 非对称 Huber', color:'#2b6cb0' },
+  { key:'hgb',   name:'HGB',                color:'#dd6b20' },
+  { key:'apal',  name:'HGB + APAL',         color:'#2f855a' }
+];
+
+const RESULT = {
+  peak: {
+    peak_max_abs: { sym:[26.32,27.38,30.23,41.70], asym:[22.92,23.46,27.01,38.00],
+                    hgb:[21.05,23.64,30.53,37.36], apal:[20.11,21.43,27.06,31.89] },
+    mae:          { sym:[24.53,22.86,23.01,24.50], asym:[21.46,19.80,21.54,22.88],
+                    hgb:[25.28,22.57,25.25,26.95], apal:[23.44,19.68,21.20,23.21] }
+  },
+  random: {
+    peak_max_abs: { sym:[12.37,14.71,17.12,24.79], asym:[11.99,12.94,15.89,22.50],
+                    hgb:[9.84,13.73,16.42,20.70], apal:[9.39,12.44,15.47,18.44] },
+    mae:          { sym:[10.86,11.94,12.65,13.99], asym:[10.98,11.22,12.17,13.34],
+                    hgb:[10.28,11.65,10.92,13.28], apal:[9.76,10.62,9.36,12.23] }
+  }
+};
+
+const PAIRED = [
+  { name:'非对称 − 对称（BiLSTM）', color:'#2b6cb0',
+    rows:[ {gap:3, d:-3.40, lo:-4.68, hi:-2.13}, {gap:6, d:-3.92, lo:-5.58, hi:-2.28},
+           {gap:12, d:-3.21, lo:-4.88, hi:-1.48}, {gap:24, d:-3.70, lo:-5.22, hi:-2.17} ] },
+  { name:'APAL − HGB', color:'#2f855a',
+    rows:[ {gap:3, d:-0.94, lo:-4.47, hi:2.53}, {gap:6, d:-2.21, lo:-6.00, hi:1.20},
+           {gap:12, d:-3.47, lo:-8.21, hi:1.09}, {gap:24, d:-5.48, lo:-10.12, hi:-1.01} ] },
+  { name:'APAL − 对称 BiLSTM', color:'#805ad5',
+    rows:[ {gap:3, d:-6.21, lo:-11.01, hi:-0.39}, {gap:6, d:-5.96, lo:-11.90, hi:-0.89},
+           {gap:12, d:-3.17, lo:-8.97, hi:2.38}, {gap:24, d:-9.81, lo:-17.48, hi:-2.43} ] }
+];
+
+const CLASSIC = {
+  train: {
+    rows:['Mean','Median','kNNI','MICE','HGB','HGB + APAL'],
+    colors:['#cbd5e0','#a0aec0','#dd6b20','#805ad5','#2b6cb0','#2f855a'],
+    data:{
+      'Mean':[210.90,208.58,214.94,229.94], 'Median':[234.07,231.75,238.11,253.11],
+      'kNNI':[43.77,38.48,40.61,41.51], 'MICE':[38.90,39.62,40.17,45.80],
+      'HGB':[28.44,27.37,29.13,33.44], 'HGB + APAL':[24.28,23.57,25.35,30.35]
+    },
+    cap:'只用训练期拟合（对应真实部署：停测时只能利用历史数据）'
+  },
+  test: {
+    rows:['Mean','Median','kNNI','MICE','HGB','HGB + APAL'],
+    colors:['#cbd5e0','#a0aec0','#dd6b20','#805ad5','#2b6cb0','#2f855a'],
+    data:{
+      'Mean':[213.80,214.06,224.55,247.48], 'Median':[241.07,240.75,249.71,268.91],
+      'kNNI':[51.14,55.19,55.74,68.72], 'MICE':[19.91,21.68,23.38,27.75],
+      'HGB':[16.65,18.01,22.05,40.68], 'HGB + APAL':[17.89,17.62,22.43,34.46]
+    },
+    cap:'测试期同期拟合（对基线有利：能看到测试期其他时刻的值）'
+  }
+};
+
+/* ================= SVG 工具 ================= */
+const NS = 'http://www.w3.org/2000/svg';
+function S(tag, attrs){
+  const e = document.createElementNS(NS, tag);
+  for(const k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+}
+function niceMax(v){
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  return Math.ceil(v / (p/2)) * (p/2);
+}
+
+/* ================= 折线图 ================= */
+function lineChart(mount, cfg){
+  mount.innerHTML = '';
+  const W = 560, H = 344, m = {t:24, r:30, b:46, l:66};
+  const padX = 26;                                   // 左右留白，避免端点和刻度挤在一起
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const all = cfg.series.flatMap(s => s.values);
+  const yMax = niceMax(Math.max(...all) * 1.08);
+  const X = i => m.l + padX + ((iw - padX*2) * i) / (cfg.labels.length - 1);
+  const Y = v => m.t + ih - (ih * v) / yMax;
+
+  const svg = S('svg', {viewBox:`0 0 ${W} ${H}`, role:'img'});
+
+  // 网格 + y 轴刻度
+  const ticks = 5;
+  for(let i=0; i<=ticks; i++){
+    const v = (yMax * i) / ticks, y = Y(v);
+    svg.appendChild(S('line', {x1:m.l, y1:y, x2:W-m.r, y2:y, class:'gl'}));
+    const t = S('text', {x:m.l-9, y:y+4, 'text-anchor':'end'});
+    t.textContent = (v>=10 ? v.toFixed(0) : v.toFixed(1));
+    svg.appendChild(t);
+  }
+  // x 轴
+  svg.appendChild(S('line', {x1:m.l, y1:m.t+ih, x2:W-m.r, y2:m.t+ih, stroke:'#cbd5e0'}));
+  cfg.labels.forEach((g, i) => {
+    const t = S('text', {x:X(i), y:m.t+ih+20, 'text-anchor':'middle'});
+    t.textContent = g + ' h';
+    svg.appendChild(t);
+  });
+  // 轴标签
+  const yl = S('text', {x:14, y:m.t+ih/2, 'text-anchor':'middle',
+                        transform:`rotate(-90 14 ${m.t+ih/2})`});
+  yl.textContent = cfg.yLabel;
+  svg.appendChild(yl);
+  const xl = S('text', {x:m.l+iw/2, y:H-6, 'text-anchor':'middle'});
+  xl.textContent = '缺口长度（小时）';
+  svg.appendChild(xl);
+
+  // 每档最优（只在 apal/hgb 之间标最小）
+  const bestIdx = cfg.labels.map((_, i) => {
+    let bi = 0, bv = Infinity;
+    cfg.series.forEach((s, k) => { if(s.values[i] < bv){ bv = s.values[i]; bi = k; } });
+    return bi;
+  });
+
+  // 折线
+  cfg.series.forEach((s, k) => {
+    const pts = s.values.map((v, i) => `${X(i)},${Y(v)}`).join(' ');
+    svg.appendChild(S('polyline', {points:pts, fill:'none', stroke:s.color,
+                                   'stroke-width': s.width || 2.4, 'stroke-linejoin':'round'}));
+    s.values.forEach((v, i) => {
+      const c = S('circle', {cx:X(i), cy:Y(v), r: bestIdx[i]===k ? 5 : 3.6,
+                             fill: bestIdx[i]===k ? s.color : '#fff',
+                             stroke:s.color, 'stroke-width':1.8, style:'cursor:default'});
+      const tt = S('title', {});
+      tt.textContent = `${s.name}｜${cfg.labels[i]} h：${v}`;
+      c.appendChild(tt);
+      svg.appendChild(c);
+      if(bestIdx[i] === k){
+        const lb = S('text', {x:X(i), y:Y(v)-12, 'text-anchor':'middle',
+                              class:'lbl', fill:s.color,
+                              stroke:'#fff', 'stroke-width':'3.5',
+                              'paint-order':'stroke', 'stroke-linejoin':'round'});
+        lb.textContent = v.toFixed(2);
+        svg.appendChild(lb);
+      }
+    });
+  });
+  mount.appendChild(svg);
+}
+
+/* ================= 分组柱状图（对数刻度，因 Mean 值极大） ================= */
+function barChart(mount, cfg){
+  mount.innerHTML = '';
+  const W = 900, H = 380, m = {t:24, r:20, b:52, l:64};
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const all = cfg.series.flatMap(s => s.values);
+  const lo = Math.min(...all) * 0.7, hi = Math.max(...all) * 1.35;
+  const l0 = Math.log10(lo), l1 = Math.log10(hi);
+  const Y = v => m.t + ih - (ih * (Math.log10(v) - l0)) / (l1 - l0);
+
+  const svg = S('svg', {viewBox:`0 0 ${W} ${H}`, role:'img'});
+
+  // 对数网格
+  [1,2,5,10,20,50,100,200,500].forEach(v => {
+    if(v < lo || v > hi) return;
+    const y = Y(v);
+    svg.appendChild(S('line', {x1:m.l, y1:y, x2:W-m.r, y2:y, class:'gl'}));
+    const t = S('text', {x:m.l-9, y:y+4, 'text-anchor':'end'});
+    t.textContent = v;
+    svg.appendChild(t);
+  });
+  const yl = S('text', {x:14, y:m.t+ih/2, 'text-anchor':'middle',
+                        transform:`rotate(-90 14 ${m.t+ih/2})`});
+  yl.textContent = '峰值幅度误差（μg/m³，对数轴）';
+  svg.appendChild(yl);
+
+  const nG = cfg.labels.length, nS = cfg.series.length;
+  const gw = iw / nG, bw = Math.min(26, (gw * 0.78) / nS);
+  cfg.labels.forEach((g, gi) => {
+    const cx = m.l + gw * gi + gw/2;
+    const startX = cx - (bw * nS) / 2;
+    cfg.series.forEach((s, si) => {
+      const v = s.values[gi];
+      const y = Y(v), h = m.t + ih - y;
+      const rect = S('rect', {x: startX + bw*si + 1, y:y, width:bw-2, height:Math.max(h,1),
+                              fill:s.color, rx:2, style:'cursor:default'});
+      const tt = S('title', {});
+      tt.textContent = `${s.name}｜${g} h：${v}`;
+      rect.appendChild(tt);
+      svg.appendChild(rect);
+    });
+    const t = S('text', {x:cx, y:m.t+ih+20, 'text-anchor':'middle'});
+    t.textContent = g + ' h';
+    svg.appendChild(t);
+  });
+  svg.appendChild(S('line', {x1:m.l, y1:m.t+ih, x2:W-m.r, y2:m.t+ih, stroke:'#cbd5e0'}));
+  mount.appendChild(svg);
+}
+
+/* ================= 森林图（配对区间） ================= */
+function forestChart(mount){
+  mount.innerHTML = '';
+  const rows = PAIRED.reduce((a, c) => a.concat(c.rows.map(r => ({...r, name:c.name, color:c.color}))), []);
+  const W = 900, rowH = 34, m = {t:34, r:28, b:40, l:190};
+  const H = m.t + rows.length * rowH + m.b;
+  const iw = W - m.l - m.r;
+  const lo = -20, hi = 6;
+  const X = v => m.l + (iw * (v - lo)) / (hi - lo);
+
+  const svg = S('svg', {viewBox:`0 0 ${W} ${H}`, role:'img'});
+
+  // 零线
+  svg.appendChild(S('line', {x1:X(0), y1:m.t-8, x2:X(0), y2:H-m.b+6,
+                             stroke:'#4a5568', 'stroke-dasharray':'4 3'}));
+  const zl = S('text', {x:X(0), y:m.t-14, 'text-anchor':'middle', class:'lbl', fill:'#4a5568'});
+  zl.textContent = '0（无差异）';
+  svg.appendChild(zl);
+
+  // x 轴刻度
+  [-20,-15,-10,-5,0,5].forEach(v => {
+    const x = X(v);
+    svg.appendChild(S('line', {x1:x, y1:m.t-8, x2:x, y2:H-m.b+6, class:'gl'}));
+    const t = S('text', {x:x, y:H-m.b+24, 'text-anchor':'middle'});
+    t.textContent = v;
+    svg.appendChild(t);
+  });
+  const xl = S('text', {x:m.l+iw/2, y:H-4, 'text-anchor':'middle'});
+  xl.textContent = '配对差（μg/m³）　负值＝前者误差更小';
+  svg.appendChild(xl);
+
+  rows.forEach((r, i) => {
+    const y = m.t + i * rowH + rowH/2;
+    const sig = (r.lo > 0 || r.hi < 0);
+    // 组名
+    if(i % 4 === 0){
+      const nm = S('text', {x:12, y:y+4, class:'lbl', fill:r.color});
+      nm.textContent = r.name;
+      svg.appendChild(nm);
+    }
+    const gl = S('text', {x:m.l-14, y:y+4, 'text-anchor':'end'});
+    gl.textContent = r.gap + ' h';
+    svg.appendChild(gl);
+    // 区间
+    svg.appendChild(S('line', {x1:X(r.lo), y1:y, x2:X(r.hi), y2:y,
+                               stroke: sig ? r.color : '#cbd5e0',
+                               'stroke-width': sig ? 3 : 2.4, 'stroke-linecap':'round'}));
+    // 点
+    const c = S('circle', {cx:X(r.d), cy:y, r:5,
+                           fill: sig ? r.color : '#edf2f7',
+                           stroke: sig ? r.color : '#a0aec0', 'stroke-width':2,
+                           style:'cursor:default'});
+    const tt = S('title', {});
+    tt.textContent = `${r.name}｜${r.gap} h：${r.d}  [${r.lo}, ${r.hi}]` +
+                     (sig ? '（显著）' : '（含 0，无显著差异）');
+    c.appendChild(tt);
+    svg.appendChild(c);
+    // 数值
+    const v = S('text', {x:W-m.r+2, y:y+4, 'text-anchor':'start', class:'lbl',
+                         fill: sig ? r.color : '#a0aec0'});
+    v.textContent = r.d.toFixed(2);
+    svg.appendChild(v);
+  });
+  mount.appendChild(svg);
+}
+
+/* ================= 表格 ================= */
+function buildTable(wrap, head, rows, bestFn){
+  const t = document.createElement('table');
+  const thead = document.createElement('thead');
+  const tr = document.createElement('tr');
+  head.forEach(h => { const th = document.createElement('th'); th.textContent = h; tr.appendChild(th); });
+  thead.appendChild(tr); t.appendChild(thead);
+  const tb = document.createElement('tbody');
+  rows.forEach(r => {
+    const trr = document.createElement('tr');
+    r.forEach((c, i) => {
+      const td = document.createElement('td');
+      td.textContent = c;
+      if(i > 0 && bestFn && bestFn(r, i)) td.className = 'best';
+      trr.appendChild(td);
+    });
+    tb.appendChild(trr);
+  });
+  t.appendChild(tb);
+  wrap.innerHTML = '';
+  wrap.appendChild(t);
+}
+
+/* ================= 渲染：主结果 ================= */
+let curMech = 'peak', curMetric = 'peak_max_abs';
+const MECH_LABEL = { peak:'峰值居中缺口（压力测试）', random:'随机连续缺口（主实验）' };
+const METRIC_LABEL = { peak_max_abs:'峰值幅度误差（μg/m³）', mae:'逐小时 MAE（μg/m³）' };
+
+function renderMain(){
+  const block = RESULT[curMech][curMetric];
+  const series = METHODS.map(m => ({ name:m.name, color:m.color,
+                                     values: block[m.key],
+                                     width: (m.key==='hgb'||m.key==='apal') ? 3 : 2.2 }));
+  lineChart(document.getElementById('mainChart'), {
+    labels: GAPS, series, yLabel: METRIC_LABEL[curMetric]
+  });
+  document.getElementById('mainLegend').innerHTML =
+    METHODS.map(m => `<span><i style="background:${m.color}"></i>${m.name}</span>`).join('');
+  document.getElementById('mainCap').textContent =
+    `${MECH_LABEL[curMech]} · ${METRIC_LABEL[curMetric]}（越小越好；圆点填实者为该档最优）`;
+
+  const head = ['缺口', ...METHODS.map(m => m.name), 'APAL 相对 HGB'];
+  const rows = GAPS.map((g, i) => {
+    const vals = METHODS.map(m => block[m.key][i]);
+    const best = Math.min(...vals);
+    const rel = ((block.apal[i] - block.hgb[i]) / block.hgb[i] * 100).toFixed(1) + '%';
+    return [`${g} h`, ...vals.map(v => v.toFixed(2)), rel];
+  });
+  buildTable(document.getElementById('mainTableWrap'), head, rows,
+    (r, i) => parseFloat(r[i]) === Math.min(...r.slice(1, 5).map(Number)));
+}
+
+/* ================= 渲染：经典方法 ================= */
+let curFit = 'train';
+function renderClassic(){
+  const cfg = CLASSIC[curFit];
+  const series = cfg.rows.map((n, i) => ({ name:n, color:cfg.colors[i], values:cfg.data[n] }));
+  barChart(document.getElementById('classicChart'), { labels: GAPS, series });
+  document.getElementById('classicLegend').innerHTML =
+    cfg.rows.map((n, i) => `<span><i style="background:${cfg.colors[i]}"></i>${n}</span>`).join('');
+  document.getElementById('classicCap').textContent =
+    '峰值居中缺口 · 峰值幅度误差（μg/m³，对数轴）· ' + cfg.cap;
+
+  const head = ['缺口', ...cfg.rows];
+  const rows = GAPS.map((g, i) => {
+    const vals = cfg.rows.map(n => cfg.data[n][i]);
+    return [`${g} h`, ...vals.map(v => v.toFixed(2))];
+  });
+  buildTable(document.getElementById('classicTableWrap'), head, rows,
+    (r, i) => parseFloat(r[i]) === Math.min(...r.slice(1).map(Number)));
+}
+
+/* ================= 数据卡片 ================= */
+function renderCards(){
+  const items = [
+    { k:'记录总数', v:'35,064', n:'逐小时，2013.03—2017.02' },
+    { k:'训练期', v:'24,864 h', n:'2013.03—2015.12 · 缺失 2.94%' },
+    { k:'验证期', v:'4,368 h', n:'2016.01—06 · 缺失 2.40%' },
+    { k:'测试期', v:'5,832 h', n:'2016.07—2017.02 · 缺失 1.51%' },
+    { k:'高值阈值', v:'190', n:'μg/m³ = 训练期 p90' },
+    { k:'测试缺口', v:'1,200', n:'5 种子 × 30 块 × 4 长度 × 2 机制' }
+  ];
+  document.getElementById('dataCards').innerHTML = items.map(it =>
+    `<div class="card"><div class="k">${it.k}</div>
+     <div class="v">${it.v}</div><div class="n">${it.n}</div></div>`).join('');
+}
+
+/* ================= 事件绑定 ================= */
+document.querySelectorAll('[data-mech]').forEach(b => b.onclick = () => {
+  curMech = b.dataset.mech;
+  document.querySelectorAll('[data-mech]').forEach(x => x.classList.toggle('on', x === b));
+  renderMain();
+});
+document.querySelectorAll('[data-metric]').forEach(b => b.onclick = () => {
+  curMetric = b.dataset.metric;
+  document.querySelectorAll('[data-metric]').forEach(x => x.classList.toggle('on', x === b));
+  renderMain();
+});
+document.querySelectorAll('[data-fit]').forEach(b => b.onclick = () => {
+  curFit = b.dataset.fit;
+  document.querySelectorAll('[data-fit]').forEach(x => x.classList.toggle('on', x === b));
+  renderClassic();
+});
+
+/* ================= 启动 ================= */
+renderCards();
+renderMain();
+forestChart(document.getElementById('forest'));
+renderClassic();
+</script>
+</body>
+</html>
